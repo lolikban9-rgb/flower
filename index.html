@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>я тебя могну</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch (e) {} }
+
+const c = document.getElementById('c'), g = c.getContext('2d');
+const TEXT = 'я*тебя*могну*';
+let W, H, cw, ch, cols, rows;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  c.width = W * d; c.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+  cw = Math.max(3.6, Math.min(W, H) / 96); ch = cw * 1.35;
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+}
+addEventListener('resize', resize); resize();
+
+// слои лепестков: количество, длина
+const LAYERS = [[14, 1.15], [14, 0.98]];
+const mix = (a, b, t) => a + (b - a) * t;
+const ease = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+const small = document.createElement('canvas'), sg = small.getContext('2d');
+
+function petal(layer, len, phi, u, v, bloom) {
+  const a = mix(1.4 - layer * 0.05, 0.04 + layer * 0.16, bloom) + 0.25 * u * u - 0.2 * u * u * u;
+  const w = len * 0.13 * Math.pow(Math.sin(Math.PI * (0.08 + u * 0.86)), 0.5);
+  const r = len * u * Math.cos(a) + 0.2;
+  const y = len * u * Math.sin(a) + v * v * w * 0.3;
+  return [Math.cos(phi) * r - Math.sin(phi) * v * w, y, Math.sin(phi) * r + Math.cos(phi) * v * w];
+}
+
+function draw(t) {
+  const bloom = ease((t - 0.5) / 4.3), spin = t * 0.5, tilt = 1.22;
+  const size = Math.min(W * 0.37, H * 0.29) * mix(0.7, 1, bloom);
+  const cs = Math.cos(spin), sn = Math.sin(spin), ct = Math.cos(tilt), st = Math.sin(tilt);
+  const view = ([x, y, z]) => {
+    const X = x * cs - z * sn, Z = x * sn + z * cs;
+    return [X, y * ct - Z * st, y * st + Z * ct];
+  };
+  const cells = new Map();
+  function put(p, color) {
+    const col = Math.round((W / 2 + p[0] * size) / cw);
+    const row = Math.round((H * 0.45 - p[1] * size) / ch);
+    const key = row * 1000 + col, old = cells.get(key);
+    if (!old || p[2] > old.depth) cells.set(key, { col, row, depth: p[2], color });
+  }
+  LAYERS.forEach(([n, len], layer) => {
+    for (let i = 0; i < n; i++) {
+      const phi = i / n * Math.PI * 2 + layer * Math.PI / n;
+      for (let u = 0.05; u <= 1.001; u += 0.02) {
+        for (let v = -1; v <= 1.001; v += 0.045) {
+          const p = view(petal(layer, len, phi, u, v, bloom));
+          const q = view(petal(layer, len, phi, u + 0.01, v, bloom));
+          const r = view(petal(layer, len, phi, u, v + 0.01, bloom));
+          const a = [q[0]-p[0], q[1]-p[1], q[2]-p[2]], b = [r[0]-p[0], r[1]-p[1], r[2]-p[2]];
+          let nx = a[1]*b[2]-a[2]*b[1], ny = a[2]*b[0]-a[0]*b[2], nz = a[0]*b[1]-a[1]*b[0];
+          const m = Math.hypot(nx, ny, nz) || 1, sign = nz < 0 ? -1 : 1;
+          nx *= sign / m; ny *= sign / m; nz *= sign / m;
+          const diffuse = Math.max(0, -0.45 * nx + 0.70 * ny + 0.55 * nz);
+          let light = 52 + diffuse * 32 + u * 12 - layer * 6;
+          if (Math.abs(v) > 0.82) light *= 0.6;
+          put(p, `hsl(45,25%,${Math.min(96, Math.round(light))}%)`);
+        }
+      }
+    }
+  });
+  // серединка: выпуклый жёлтый диск
+  for (let i = 0; i < 700; i++) {
+    const k = i / 700, r = 0.34 * Math.sqrt(k), a = i * 2.39996;
+    put(view([Math.cos(a) * r, 0.04 + 0.16 * (1 - k), Math.sin(a) * r]), `hsl(${48 - k * 12},100%,${Math.round(66 - k * 22)}%)`);
+  }
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.font = `bold ${cw * 1.7}px monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const p of cells.values()) {
+    g.fillStyle = p.color;
+    g.fillText(TEXT[((p.col % TEXT.length) + TEXT.length) % TEXT.length], p.col * cw, p.row * ch);
+  }
+  // свечение: уменьшенная копия поверх
+  small.width = Math.ceil(W / 6); small.height = Math.ceil(H / 6);
+  sg.drawImage(c, 0, 0, small.width, small.height);
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.6;
+  g.drawImage(small, 0, 0, W, H);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+
+let start;
+requestAnimationFrame(function frame(now) {
+  start = start || now;
+  draw((now - start) / 1000);
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
